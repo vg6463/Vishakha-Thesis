@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Verve</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+  canvas#bg { position: fixed; top: 0; left: 0; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.163.0/build/three.module.js"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ──────────────────────────────────────────────
+// 1. Load Variable Fonts via FontFace API
+// ──────────────────────────────────────────────
+const sourceSansFont = new FontFace(
+  'SourceSans',
+  'url(SourceSans3-VariableFont_wght.ttf)'
+);
+const playfairFont = new FontFace(
+  'Playfair',
+  'url(PlayfairDisplay-Italic-VariableFont_wght.ttf)'
+);
+
+const [loadedSourceSans, loadedPlayfair] = await Promise.all([
+  sourceSansFont.load(),
+  playfairFont.load()
+]);
+
+document.fonts.add(loadedSourceSans);
+document.fonts.add(loadedPlayfair);
+
+// ──────────────────────────────────────────────
+// 2. Create text texture with loaded fonts
+// ──────────────────────────────────────────────
+function createTextTexture(w, h, pulseScale) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Dynamic sizing — scale to fit within ~80% of canvas width, adjusted by pulse
+  const maxWidth = w * 0.8;
+  const centerX = w / 2;
+  const centerY = h / 2;
+
+  // Second line ("The Verve") — size it first since it's larger
+  const mainSize = Math.min(w * 0.18, h * 0.35) * pulseScale;
+  ctx.font = `italic 800 ${mainSize}px 'Playfair'`;
+  let metrics = ctx.measureText('The Verve');
+  let actualMainSize = mainSize;
+  if (metrics.width > maxWidth) {
+    actualMainSize = mainSize * (maxWidth / metrics.width);
+  }
+
+  // First line ("welcome to") — proportional to main
+  const subSize = actualMainSize * 0.32;
+  let actualSubSize = subSize;
+  ctx.font = `normal 400 ${subSize}px 'SourceSans'`;
+  metrics = ctx.measureText('welcome to');
+  if (metrics.width > maxWidth) {
+    actualSubSize = subSize * (maxWidth / metrics.width);
+  }
+
+  // Vertical positioning: place both lines around center
+  const gap = actualMainSize * 0.1;
+  const subY = centerY - actualMainSize * 0.35 - gap;
+  const mainY = centerY + actualSubSize * 0.4;
+
+  // Draw "welcome to" — normal 400 weight SourceSans
+  ctx.font = `normal 400 ${actualSubSize}px 'SourceSans'`;
+  ctx.fillStyle = 'rgba(255, 235, 180, 0.95)';
+  ctx.shadowColor = 'rgba(255, 200, 100, 0.5)';
+  ctx.shadowBlur = actualSubSize * 0.3;
+  ctx.fillText('welcome to', centerX, subY);
+
+  // Draw "The Verve" — italic 800 weight Playfair
+  ctx.font = `italic 800 ${actualMainSize}px 'Playfair'`;
+  ctx.fillStyle = 'rgba(255, 230, 170, 0.95)';
+  ctx.shadowColor = 'rgba(255, 200, 100, 0.6)';
+  ctx.shadowBlur = actualMainSize * 0.2;
+  ctx.fillText('The Verve', centerX, mainY);
+
+  ctx.shadowBlur = 0;
+  return canvas;
+}
+
+// ──────────────────────────────────────────────
+// 3. Three.js Scene Setup
+// ──────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({
+  canvas: document.getElementById('bg'),
+  antialias: true,
+  alpha: false
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(
+  50, window.innerWidth / window.innerHeight, 0.1, 100
+);
+camera.position.set(0, 0, 18);
+
+// ──────────────────────────────────────────────
+// 4. Background gradient plane
+// ──────────────────────────────────────────────
+const bgCanvas = document.createElement('canvas');
+bgCanvas.width = 1024;
+bgCanvas.height = 1024;
+const bgCtx = bgCanvas.getContext('2d');
+
+// Multi-stop radial + linear gradient to match the screenshot
+// Base: linear gradient from warm gold (bottom-left) through purple (center) to red-pink (top-right)
+const grad = bgCtx.createLinearGradient(0, 1024, 1024, 0);
+grad.addColorStop(0.0, '#c8a050');
+grad.addColorStop(0.25, '#b07840');
+grad.addColorStop(0.4, '#a855a0');
+grad.addColorStop(0.55, '#c050c0');
+grad.addColorStop(0.75, '#d04080');
+grad.addColorStop(1.0, '#e04060');
+bgCtx.fillStyle = grad;
+bgCtx.fillRect(0, 0, 1024, 1024);
+
+// Add a radial purple glow in the center
+const radial = bgCtx.createRadialGradient(512, 512, 50, 512, 512, 500);
+radial.addColorStop(0, 'rgba(200, 140, 255, 0.6)');
+radial.addColorStop(0.5, 'rgba(180, 100, 220, 0.25)');
+radial.addColorStop(1, 'rgba(0, 0, 0, 0)');
+bgCtx.fillStyle = radial;
+bgCtx.fillRect(0, 0, 1024, 1024);
+
+const bgTexture = new THREE.CanvasTexture(bgCanvas);
+const bgPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(50, 50),
+  new THREE.MeshBasicMaterial({ map: bgTexture })
+);
+bgPlane.position.z = -5;
+scene.add(bgPlane);
+
+// ──────────────────────────────────────────────
+// 5. Dense Glass Sphere Grid (InstancedMesh)
+// ──────────────────────────────────────────────
+const COLS = 120;
+const ROWS = 70;
+const SPHERE_RADIUS = 0.065;
+const SPACING = 0.185;
+const INSTANCE_COUNT = COLS * ROWS;
+
+const sphereGeo = new THREE.SphereGeometry(SPHERE_RADIUS, 16, 12);
+const sphereMat = new THREE.MeshPhysicalMaterial({
+  color: 0xffffff,
+  metalness: 0.0,
+  roughness: 0.05,
+  transmission: 0.92,
+  thickness: 0.4,
+  ior: 1.5,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.05,
+  envMapIntensity: 1.5,
+  transparent: true,
+  opacity: 0.85
+});
+
+const instancedSpheres = new THREE.InstancedMesh(sphereGeo, sphereMat, INSTANCE_COUNT);
+const dummy = new THREE.Object3D();
+
+const gridW = (COLS - 1) * SPACING;
+const gridH = (ROWS - 1) * SPACING;
+
+for (let row = 0; row < ROWS; row++) {
+  for (let col = 0; col < COLS; col++) {
+    const idx = row * COLS + col;
+    dummy.position.set(
+      col * SPACING - gridW / 2,
+      row * SPACING - gridH / 2,
+      0
+    );
+    dummy.updateMatrix();
+    instancedSpheres.setMatrixAt(idx, dummy.matrix);
+  }
+}
+instancedSpheres.instanceMatrix.needsUpdate = true;
+scene.add(instancedSpheres);
+
+// ──────────────────────────────────────────────
+// 6. Text overlay as a transparent plane
+// ──────────────────────────────────────────────
+const texW = 2048;
+const texH = 1024;
+let textCanvas = createTextTexture(texW, texH, 1.0);
+const textTexture = new THREE.CanvasTexture(textCanvas);
+textTexture.minFilter = THREE.LinearFilter;
+textTexture.magFilter = THREE.LinearFilter;
+
+const textPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(20, 10),
+  new THREE.MeshBasicMaterial({
+    map: textTexture,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  })
+);
+textPlane.position.z = 1.5;
+scene.add(textPlane);
+
+// ──────────────────────────────────────────────
+// 7. Lighting for glass refraction
+// ──────────────────────────────────────────────
+const ambientLight = new THREE.AmbientLight(0xfff0e0, 0.6);
+scene.add(ambientLight);
+
+const dirLight1 = new THREE.DirectionalLight(0xffeedd, 1.2);
+dirLight1.position.set(5, 5, 10);
+scene.add(dirLight1);
+
+const dirLight2 = new THREE.DirectionalLight(0xddccff, 0.6);
+dirLight2.position.set(-5, -3, 8);
+scene.add(dirLight2);
+
+const pointLight = new THREE.PointLight(0xff88cc, 0.8, 30);
+pointLight.position.set(0, 0, 6);
+scene.add(pointLight);
+
+// ──────────────────────────────────────────────
+// 8. Animation loop with pulsing text
+// ──────────────────────────────────────────────
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+
+  // Gentle pulse for text
+  const pulse = 1.0 + 0.04 * Math.sin(t * 1.5);
+
+  // Update text texture with pulse
+  textCanvas = createTextTexture(texW, texH, pulse);
+  textTexture.image = textCanvas;
+  textTexture.needsUpdate = true;
+
+  renderer.render(scene, camera);
+}
+
+animate();
+
+// ──────────────────────────────────────────────
+// 9. Resize handler
+// ──────────────────────────────────────────────
+window.addEventListener('resize', () => {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+});
+</script>
+</body>
+</html>
