@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Verve</title>
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    body { overflow: hidden; background: #04040a; }
+    canvas { position: fixed; top: 0; left: 0; display: block; }
+    #text-canvas { pointer-events: none; z-index: 10; }
+  </style>
+</head>
+<body>
+  <canvas id="bg-canvas"></canvas>
+  <canvas id="text-canvas"></canvas>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    /* ═══════════════════════════════════════════════════════════════
+       1.  VARIABLE FONT LOADING
+           Load both TTF variable fonts via FontFace API.
+           Promise.all guarantees both are in document.fonts
+           before any text is drawn.
+    ═══════════════════════════════════════════════════════════════ */
+    const fontSans     = new FontFace('SourceSans', 'url(SourceSans3-VariableFont_wght.ttf)');
+    const fontPlayfair = new FontFace('Playfair',   'url(PlayfairDisplay-Italic-VariableFont_wght.ttf)');
+
+    let fontsLoaded = false;
+
+    Promise.all([fontSans.load(), fontPlayfair.load()])
+      .then(([sans, playfair]) => {
+        document.fonts.add(sans);
+        document.fonts.add(playfair);
+        fontsLoaded = true;
+      })
+      .catch(err => console.warn('Font load failed – text will use system fallback:', err));
+
+    /* ═══════════════════════════════════════════════════════════════
+       2.  THREE.JS RENDERER + SCENE
+    ═══════════════════════════════════════════════════════════════ */
+    const bgCanvas = document.getElementById('bg-canvas');
+
+    const renderer = new THREE.WebGLRenderer({ canvas: bgCanvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping         = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.4;
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    const scene  = new THREE.Scene();
+    scene.background = new THREE.Color(0x04040a);
+
+    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 50);
+    camera.position.z = 6;
+
+    // Generate a neutral HDR-like environment for glass reflections
+    const pmrem      = new THREE.PMREMGenerator(renderer);
+    const envTexture = pmrem.fromScene(new RoomEnvironment(0.4)).texture;
+    scene.environment = envTexture;
+    pmrem.dispose();
+
+    /* ═══════════════════════════════════════════════════════════════
+       3.  DENSE GLASS BEAD GRID  (InstancedMesh)
+
+       Camera at z=6, FOV 70° → visible extents ≈ 15.0 × 8.4 world units
+       COLS × ROWS = 100 × 58 = 5 800 spheres
+       RADIUS = 0.07   →  diameter 0.14
+       SPACING = 0.152 →  surface gap ≈ 0.012  (nearly touching)
+    ═══════════════════════════════════════════════════════════════ */
+    const COLS    = 100;
+    const ROWS    = 58;
+    const COUNT   = COLS * ROWS;   // 5 800 glass beads
+    const RADIUS  = 0.07;
+    const SPACING = 0.152;         // tight – beads nearly touching
+
+    // Low-poly spheres keep the GPU workload manageable for 5 800 instances
+    const geo = new THREE.SphereGeometry(RADIUS, 14, 10);
+
+    const mat = new THREE.MeshPhysicalMaterial({
+      color:              0xdde8ff,   // faint blue-white glass tint
+      metalness:          0.0,
+      roughness:          0.02,
+      transmission:       0.94,       // core glass transparency
+      thickness:          0.22,       // refraction depth
+      ior:                1.52,       // standard borosilicate glass IOR
+      reflectivity:       1.0,
+      clearcoat:          1.0,
+      clearcoatRoughness: 0.0,
+      envMapIntensity:    1.6,
+    });
+
+    const mesh = new THREE.InstancedMesh(geo, mat, COUNT);
+    mesh.frustumCulled = false;   // grid is already clipped by camera extents
+    scene.add(mesh);
+
+    // Pre-compute centred rest positions for each bead
+    const totalW = (COLS - 1) * SPACING;
+    const totalH = (ROWS - 1) * SPACING;
+    const baseX  = new Float32Array(COUNT);
+    const baseY  = new Float32Array(COUNT);
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const i  = r * COLS + c;
+        baseX[i] = (c / (COLS - 1) - 0.5) * totalW;
+        baseY[i] = (r / (ROWS - 1) - 0.5) * totalH;
+      }
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       4.  SCENE LIGHTING
+    ═══════════════════════════════════════════════════════════════ */
+    scene.add(new THREE.AmbientLight(0x334466, 0.5));
+
+    const keyLight = new THREE.PointLight(0x8899ff, 5, 30);
+    keyLight.position.set(4, 4, 6);
+    scene.add(keyLight);
+
+    const fillLight = new THREE.PointLight(0xfff0dd, 2.5, 30);
+    fillLight.position.set(-5, -3, 6);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.PointLight(0xaaddff, 2, 20);
+    rimLight.position.set(0, 0, -5);
+    scene.add(rimLight);
+
+    /* ═══════════════════════════════════════════════════════════════
+       5.  2-D TEXT OVERLAY
+    ═══════════════════════════════════════════════════════════════ */
+    const textCanvas = document.getElementById('text-canvas');
+    const ctx        = textCanvas.getContext('2d');
+
+    function resizeTextCanvas() {
+      textCanvas.width  = window.innerWidth;
+      textCanvas.height = window.innerHeight;
+    }
+    resizeTextCanvas();
+
+    /**
+     * Binary-search the largest integer px size that keeps `text`
+     * within `maxFrac` of the canvas width for the given font spec.
+     */
+    function fitFontSize(text, fontFn, maxFrac, startPx) {
+      let size = Math.max(8, startPx);
+      ctx.font = fontFn(size);
+      while (ctx.measureText(text).width > textCanvas.width * maxFrac && size > 8) {
+        size -= 1;
+        ctx.font = fontFn(size);
+      }
+      return size;
+    }
+
+    function drawText(t) {
+      if (!fontsLoaded) return;
+
+      const W  = textCanvas.width;
+      const H  = textCanvas.height;
+      const cx = W / 2;
+
+      ctx.clearRect(0, 0, W, H);
+
+      /* ── Measure & fit font sizes (never bleed edges) ─────────── */
+
+      // Line 1: "welcome to" — SourceSans Variable, Regular weight 400
+      const size1 = fitFontSize(
+        'welcome to',
+        s => `normal 400 ${s}px 'SourceSans'`,
+        0.82,
+        Math.round(H * 0.10)
+      );
+
+      // Line 2: "The Verve" — Playfair Variable, Extra-Bold Italic weight 800
+      const size2 = fitFontSize(
+        'The Verve',
+        s => `italic 800 ${s}px 'Playfair'`,
+        0.82,
+        Math.round(H * 0.22)
+      );
+
+      /* ── Vertical layout centred in canvas ───────────────────── */
+      const gap    = H * 0.025;
+      const blockH = size1 + gap + size2;
+      const y1     = H / 2 - blockH / 2;
+      const y2     = y1 + size1 + gap;
+
+      /* ── Gentle alpha pulse (synced to sphere wave) ───────────── */
+      const pulse = 0.5 + 0.5 * Math.sin(t * 1.8);
+      const alpha = 0.80 + 0.20 * pulse;
+
+      ctx.textAlign    = 'center';
+      ctx.textBaseline = 'top';
+
+      /* ── Line 1: "welcome to"  (lowercase, SourceSans 400) ────── */
+      ctx.save();
+      ctx.shadowColor = `rgba(180, 210, 255, ${0.5 * pulse})`;
+      ctx.shadowBlur  = 18 + 14 * pulse;
+      ctx.fillStyle   = `rgba(210, 225, 255, ${alpha})`;
+      ctx.font        = `normal 400 ${size1}px 'SourceSans'`;
+      ctx.fillText('welcome to', cx, y1);
+      ctx.restore();
+
+      /* ── Line 2: "The Verve"  (Playfair Italic 800) ────────────── */
+      ctx.save();
+      ctx.shadowColor = `rgba(200, 210, 255, ${0.65 * pulse})`;
+      ctx.shadowBlur  = 32 + 22 * pulse;
+      ctx.fillStyle   = `rgba(255, 255, 255, ${alpha})`;
+      ctx.font        = `italic 800 ${size2}px 'Playfair'`;
+      ctx.fillText('The Verve', cx, y2);
+      ctx.restore();
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       6.  ANIMATION LOOP
+    ═══════════════════════════════════════════════════════════════ */
+    const clock = new THREE.Clock();
+    const dummy = new THREE.Object3D();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+
+      /* ── Per-bead radial ripple ───────────────────────────────── */
+      for (let i = 0; i < COUNT; i++) {
+        // Normalised [-0.5, 0.5] grid coords → radial distance
+        const nx   = baseX[i] / totalW;
+        const ny   = baseY[i] / totalH;
+        const dist = Math.sqrt(nx * nx + ny * ny);   // 0 … ~0.707
+
+        // Outward ripple layered on a slow global breathe
+        const ripple  = 0.5 + 0.5 * Math.sin(t * 1.4 - dist * 9.0);
+        const breathe = 0.5 + 0.5 * Math.sin(t * 0.5);
+        const scale   = 0.65 + ripple * 0.42 + breathe * 0.05;
+        const zOff    = ripple * 0.20 - 0.10;   // slight z-depth pulse
+
+        dummy.position.set(baseX[i], baseY[i], zOff);
+        dummy.scale.setScalar(scale);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+
+      drawText(t);
+
+      renderer.render(scene, camera);
+    }
+
+    animate();
+
+    /* ═══════════════════════════════════════════════════════════════
+       7.  RESIZE HANDLER
+    ═══════════════════════════════════════════════════════════════ */
+    window.addEventListener('resize', () => {
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+      camera.aspect = W / H;
+      camera.updateProjectionMatrix();
+      renderer.setSize(W, H);
+      resizeTextCanvas();
+    });
+  </script>
+</body>
+</html>
